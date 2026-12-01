@@ -1,0 +1,272 @@
+package com.seagate.fis.stdEventPublisher;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.JsonSerializer;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.seagate.fis.stdEventPublisher.util.JsonConverter;
+import org.apache.kafka.clients.producer.*;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+
+import java.io.File;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.*;
+
+public class KafkaProducerTest { // Ensure the class is public
+
+    private KafkaProducer<String, String> kafkaProducer;
+    private AppConfig appConfig;
+
+//    @BeforeEach
+    void setUp() {
+/*        kafkaProducer = Mockito.mock(KafkaProducer.class);
+        appConfig = Mockito.mock(AppConfig.class);
+
+        when(appConfig.get("kafka.topic")).thenReturn("STX_GFIT_SEATRACK_STD_HEADER_TOPIC");
+        when(appConfig.get("kafka.bootstrap.servers")).thenReturn(
+                "un.colo.seagate.com:49192,un.colo.seagate.com:49292,un.colo.seagate.com:49392," +
+                        "un.colo.seagate.com:49492,un.colo.seagate.com:49592,un.colo.seagate.com:49692");*/
+        appConfig = new AppConfig();
+
+    }
+
+//    @Test
+    public void testProduceToKafka() throws Exception {
+        // Kafka producer configuration
+        Properties props = new Properties();
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, appConfig.get("kafka.bootstrap.servers"));
+        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+
+        Producer<String, String> kafkaProducer = new KafkaProducer<>(props);
+        ObjectMapper mapper = new ObjectMapper();
+
+        // Load JSON arrays from files
+        JsonNode keysArray = mapper.readTree(new File("src/main/resources/data/bulkKeys.json"));
+        JsonNode valsArray = mapper.readTree(new File("src/main/resources/data/bulkValues.json"));
+
+        // Ensure both arrays are the same length
+        if (keysArray.size() != valsArray.size()) {
+            System.err.println("Mismatch in number of keys and values.");
+            return;
+        }
+
+        // Publish each key-value pair to Kafka
+        for (int i = 0; i < keysArray.size(); i++) {
+            JsonNode keyNode = keysArray.get(i);
+            JsonNode valNode = valsArray.get(i);
+
+            String keyJson = mapper.writeValueAsString(keyNode);
+            String valJson = mapper.writeValueAsString(valNode);
+
+            ProducerRecord<String, String> record = new ProducerRecord<>(appConfig.get("kafka.topic"), keyJson, valJson);
+
+            kafkaProducer.send(record, (metadata, exception) -> {
+                if (exception == null) {
+                    System.out.printf("Sent record with key %s to topic %s partition %d offset %d%n",
+                            keyJson, metadata.topic(), metadata.partition(), metadata.offset());
+                } else {
+                    System.err.printf("Failed to send record with key %s%n", keyJson);
+                    exception.printStackTrace();
+                }
+            });
+        }
+
+        kafkaProducer.flush();
+        kafkaProducer.close();
+    }
+
+    //
+
+    public void testProduceToKafka_4() throws Exception {
+
+        // Initialize ObjectMapper for JSON parsing
+        ObjectMapper objectMapper = new ObjectMapper();
+
+        // Read bulkKeys.json and bulkValues.json
+        JsonNode bulkKeys = objectMapper.readTree(new File("src/main/resources/data/bulkKeys.json"));
+        JsonNode bulkValues = objectMapper.readTree(new File("src/main/resources/data/bulkValues.json"));
+
+        // Ensure both are arrays and have the same size
+        if (!bulkKeys.isArray() || !bulkValues.isArray() || bulkKeys.size() != bulkValues.size()) {
+            throw new IllegalStateException("bulkKeys.json and bulkValues.json must be arrays of the same size");
+        }
+
+        // Initialize Kafka producer
+        //KafkaProducer<String, String> kafkaProducer = new KafkaProducer<>(KafkaConfig.getProducerProperties());
+        //String topic = KafkaConfig.getTopic();
+
+        // Iterate through both arrays
+        Iterator<JsonNode> keysIterator = bulkKeys.iterator();
+        Iterator<JsonNode> valuesIterator = bulkValues.iterator();
+
+        while (keysIterator.hasNext() && valuesIterator.hasNext()) {
+            JsonNode keyNode = keysIterator.next();
+            JsonNode valueNode = valuesIterator.next();
+
+            // Process key and value
+            String normalizedKeyJson = JsonConverter.toCompactJson(keyNode); // stable, compact JSON
+            String valueJson = JsonConverter.toCompactJson(valueNode);
+
+            // Publish to Kafka
+            kafkaProducer.send(new ProducerRecord<>(appConfig.get("kafka.topic"), normalizedKeyJson, valueJson), (metadata, exception) -> {
+                if (exception == null) {
+                    System.out.println("Message sent successfully to topic: " + metadata.topic() +
+                            ", partition: " + metadata.partition() +
+                            ", offset: " + metadata.offset());
+                } else {
+                    System.err.println("Error while sending message: " + exception.getMessage());
+                    exception.printStackTrace();
+                }
+            });
+        }
+
+        // Ensure all messages are sent
+        kafkaProducer.flush();
+        kafkaProducer.close();
+    }
+
+    //@Test
+    public void testProduceToKafka_3() throws Exception {
+        // Initialize ObjectMapper for JSON parsing
+        ObjectMapper objectMapper = new ObjectMapper();
+
+        // Read bulkKeys.json and bulkValues.json
+        List<Map<String, String>> bulkKeys = objectMapper.readValue(
+                new File("src/main/resources/data/bulkKeys.json"),
+                new TypeReference<List<Map<String, String>>>() {}
+        );
+        List<Map<String, String>> bulkValues = objectMapper.readValue(
+                new File("src/main/resources/data/bulkValues.json"),
+                new TypeReference<List<Map<String, String>>>() {}
+        );
+
+        // Ensure both lists have the same size
+        if (bulkKeys.size() != bulkValues.size()) {
+            throw new IllegalStateException("bulkKeys.json and bulkValues.json must have the same number of elements");
+        }
+
+        // Initialize Kafka producer
+        //KafkaProducer<String, String> kafkaProducer = new KafkaProducer<>(KafkaConfig.getProducerProperties());
+        //String topic = KafkaConfig.getTopic();
+        // Publish each item in bulkKeys with the corresponding item in bulkValues
+        for (int i = 0; i < bulkKeys.size(); i++) {
+            Map<String, String> key = bulkKeys.get(i);
+            Map<String, String> value = bulkValues.get(i);
+
+            // Serialize the value to JSON
+            String messageKey = objectMapper.writeValueAsString(key);
+            String message = objectMapper.writeValueAsString(value);
+
+            // Send the record to Kafka
+            //kafkaProducer.send(new ProducerRecord<>(appConfig.get("kafka.topic"), key.get("SERIAL_NUM"), message),
+            kafkaProducer.send(new ProducerRecord<>(appConfig.get("kafka.topic"), messageKey, message),
+                    new Callback() {
+                        @Override
+                        public void onCompletion(RecordMetadata metadata, Exception exception) {
+                            if (exception == null) {
+                                // Successful send
+                                System.out.println("Message sent successfully to topic: " + metadata.topic() +
+                                        ", partition: " + metadata.partition() +
+                                        ", offset: " + metadata.offset());
+                            } else {
+                                // Exception occurred
+                                System.err.println("Error while sending message: " + exception.getMessage());
+                                exception.printStackTrace();
+                            }
+                        }
+                    });
+        }
+
+        // Close the Kafka producer
+        kafkaProducer.close();
+    }
+    @Test
+ /*   public void testProduceToKafka_2() throws Exception { // Ensure the method is public
+        ObjectMapper objectMapper = new ObjectMapper();
+        List<Map<String, String>> bulkKeys = objectMapper.readValue(
+                new File("src/main/resources/data/bulkKeys.json"),
+                new TypeReference<List<Map<String, String>>>() {}
+        );
+        List<Map<String, String>> bulkValues = objectMapper.readValue(
+                new File("src/main/resources/data/bulkValues.json"),
+                new TypeReference<List<Map<String, String>>>() {}
+        );
+
+        // Ensure both lists have the same size
+        if (bulkKeys.size() != bulkValues.size()) {
+            throw new IllegalStateException("bulkKeys.json and bulkValues.json must have the same number of elements");
+        }
+
+        // Publish each item in bulkKeys with the corresponding item in bulkValues
+        for (int i = 0; i < bulkKeys.size(); i++) {
+            Map<String, String> key = bulkKeys.get(i);
+            Map<String, String> value = bulkValues.get(i);
+
+            String message = objectMapper.writeValueAsString(value);
+            //kafkaProducer.send(new ProducerRecord<>(appConfig.get("kafka.topic"), key.get("SERIAL_NUM"), message));
+            kafkaProducer.send(new ProducerRecord<>(appConfig.get("kafka.topic"), key.get("SERIAL_NUM"), message), new Callback() {
+                @Override
+                public void onCompletion(RecordMetadata recordMetadata, Exception e) {
+                    if (e == null) {
+                        System.out.println("Record Topic: " + recordMetadata.topic()
+                                + " Partition: " + recordMetadata.partition()
+                                + " Offset: " + recordMetadata.offset());
+                    } else {
+                        e.printStackTrace();
+                    }
+                }
+            });
+        }
+
+        kafkaProducer.flush();
+        kafkaProducer.close();
+
+        // Verify Kafka producer interactions
+        ArgumentCaptor<ProducerRecord<String, String>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
+
+        verify(kafkaProducer, atLeastOnce()).send(captor.capture());
+
+        List<ProducerRecord<String, String>> records = captor.getAllValues();
+        assertEquals(bulkKeys.size(), records.size());
+        assertEquals("STX_GFIT_SEATRACK_STD_HEADER_2_TOPIC", records.get(0).topic());
+    }
+*/
+    //@Test
+/*    public void testProduceToKafka_ORG() throws Exception { // Ensure the method is public
+        ObjectMapper objectMapper = new ObjectMapper();
+        List<Map<String, String>> bulkKeys = objectMapper.readValue(
+                new File("src/main/resources/data/bulkKeys.json"),
+                new TypeReference<List<Map<String, String>>>() {}
+        );
+        List<Map<String, String>> bulkValues = objectMapper.readValue(
+                new File("src/main/resources/data/bulkValues.json"),
+                new TypeReference<List<Map<String, String>>>() {}
+        );
+
+        for (Map<String, String> key : bulkKeys) {
+            for (Map<String, String> value : bulkValues) {
+                if (key.get("SERIAL_NUM").equals(value.get("SERIAL_NUM"))) {
+                    String message = objectMapper.writeValueAsString(value);
+                    kafkaProducer.send(new ProducerRecord<>(appConfig.get("kafka.topic"), key.get("SERIAL_NUM"), message));
+                }
+            }
+        }
+
+        ArgumentCaptor<ProducerRecord<String, String>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(kafkaProducer, atLeastOnce()).send(captor.capture());
+
+        List<ProducerRecord<String, String>> records = captor.getAllValues();
+        assertEquals(bulkKeys.size(), records.size());
+        assertEquals("STX_GFIT_SEATRACK_STD_HEADER_2_TOPIC", records.get(0).topic());
+    }*/
+}

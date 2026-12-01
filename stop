@@ -1,0 +1,69 @@
+#!/bin/bash
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PID_FILE="$SCRIPT_DIR/.StdEventHdrPublisher.pid"
+APP_CLASS="com.seagate.fis.stdEventPublisher.app.StdHeaderPublisher"
+TIMEOUT_SECONDS=30
+
+find_app_pids() {
+  if command -v pgrep >/dev/null 2>&1; then
+    pgrep -f "$APP_CLASS"
+  else
+    ps -eo pid=,args= | awk -v app_class="$APP_CLASS" 'index($0, "java") && index($0, app_class) { print $1 }'
+  fi
+}
+
+pid_is_running() {
+  [ -n "$1" ] && kill -0 "$1" 2>/dev/null
+}
+
+pid_matches_app() {
+  ps -p "$1" -o args= 2>/dev/null | grep -F "$APP_CLASS" >/dev/null 2>&1
+}
+
+PIDS=""
+if [ -f "$PID_FILE" ]; then
+  PID="$(cat "$PID_FILE")"
+  if pid_is_running "$PID" && pid_matches_app "$PID"; then
+    PIDS="$PID"
+  else
+    rm -f "$PID_FILE"
+  fi
+fi
+
+if [ -z "$PIDS" ]; then
+  PIDS="$(find_app_pids)"
+fi
+
+if [ -z "$PIDS" ]; then
+  echo "Application is not running"
+  exit 0
+fi
+
+echo "$PIDS" | while read -r PID; do
+  [ -z "$PID" ] && continue
+  kill "$PID" 2>/dev/null || true
+done
+
+DEADLINE=$((SECONDS + TIMEOUT_SECONDS))
+while [ "$SECONDS" -lt "$DEADLINE" ]; do
+  STILL_RUNNING=""
+  for PID in $PIDS; do
+    if pid_is_running "$PID" && pid_matches_app "$PID"; then
+      STILL_RUNNING=1
+      break
+    fi
+  done
+  [ -z "$STILL_RUNNING" ] && break
+  sleep 1
+done
+
+for PID in $PIDS; do
+  if pid_is_running "$PID" && pid_matches_app "$PID"; then
+    echo "Application did not stop within ${TIMEOUT_SECONDS}s; PID $PID is still running"
+    exit 1
+  fi
+done
+
+rm -f "$PID_FILE"
+echo "Stopped application"

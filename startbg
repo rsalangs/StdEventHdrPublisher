@@ -1,0 +1,23 @@
+#!/bin/bash
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PID_FILE="$SCRIPT_DIR/.StdEventHdrPublisher.pid"
+
+pid_matches_app() {
+  ps -p "$1" -o args= 2>/dev/null | grep -F "com.seagate.fis.stdEventPublisher.app.StdHeaderPublisher" >/dev/null 2>&1
+}
+
+if [ -f "$PID_FILE" ]; then
+  PID="$(cat "$PID_FILE")"
+  if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null && pid_matches_app "$PID"; then
+    echo "Application is already running with PID $PID"
+    exit 0
+  fi
+  rm -f "$PID_FILE"
+fi
+
+cd "$SCRIPT_DIR" || exit 1
+
+./start > /dev/null 2>&1 &
+echo $! > "$PID_FILE"
+echo "Started application with PID $(cat "$PID_FILE")"

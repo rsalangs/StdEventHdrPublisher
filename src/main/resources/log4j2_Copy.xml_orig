@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Properties>
+        <Property name="LOG_DIR">${sys:logging.file.path:-logs}</Property>
+        <Property name="LOG_FILE_NAME">${sys:logging.file.name:-application.log}</Property>
+        <Property name="LOG_FILE_PATTERN">${sys:logging.file.pattern:-application-%d{yyyy-MM-dd}-%i.log.gz}</Property>
+        <Property name="LOG_DELETE_GLOB">${sys:logging.file.delete.glob:-application-*.log*}</Property>
+        <Property name="LOG_MAX_SIZE">${sys:logging.file.max.size:-50 MB}</Property>
+        <Property name="LOG_MAX_COUNT">${sys:logging.file.max.count:-14}</Property>
+        <Property name="LOG_MAX_AGE">${sys:logging.file.max.age:-P14D}</Property>
+    </Properties>
+
+    <Appenders>
+        <!-- Console Appender -->
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss} [%t] %-5level %logger{36} - %msg%n" />
+        </Console>
+
+        <!-- File Appender -->
+        <RollingFile name="File" fileName="${LOG_DIR}/${LOG_FILE_NAME}"
+                     filePattern="${LOG_DIR}/${LOG_FILE_PATTERN}">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss} [%t] %-5level %logger{36} - %msg%n" />
+            <Policies>
+                <TimeBasedTriggeringPolicy interval="1" modulate="true" />
+                <SizeBasedTriggeringPolicy size="${LOG_MAX_SIZE}" />
+            </Policies>
+            <DefaultRolloverStrategy max="${LOG_MAX_COUNT}">
+                <Delete basePath="${LOG_DIR}" maxDepth="1">
+                    <IfFileName glob="${LOG_DELETE_GLOB}" />
+                    <IfAny>
+                        <IfLastModified age="${LOG_MAX_AGE}" />
+                        <IfAccumulatedFileCount exceeds="${LOG_MAX_COUNT}" />
+                    </IfAny>
+                </Delete>
+            </DefaultRolloverStrategy>
+        </RollingFile>
+    </Appenders>
+
+    <Loggers>
+        <!-- Application Logger -->
+        <Logger name="com.seagate.fis" level="info" additivity="false">
+            <AppenderRef ref="Console" />
+            <AppenderRef ref="File" />
+        </Logger>
+
+        <!-- Root Logger -->
+        <Root level="info">
+            <AppenderRef ref="Console" />
+            <AppenderRef ref="File" />
+        </Root>
+    </Loggers>
+</Configuration>

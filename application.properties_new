@@ -1,0 +1,56 @@
+# src/main/resources/application.properties
+
+# --- Extractor / DB ---
+#db.url=jdbc:oracle:thin:@sc.colo.seagate.com:1521:lss11g
+#db.user=lss
+#db.password=go4it
+
+db.url=jdbc:oracle:thin:@lcopidbol004.seagate.com:1521:lss
+db.user=lss
+db.password=LHOPE44
+
+db.password.encrypted=false
+extractor.unitType=DRV
+
+# --- Queue / polling ---
+queue.batch.size=100
+poll.initialDelay.millis=250
+poll.maxDelay.millis=15000
+poll.jitter.ratio=0.2
+poll.idle.resetAfterSuccess=true
+
+# --- Logging ---
+logging.file.path=logs
+logging.file.name=application.log
+logging.file.pattern=application-%d{yyyy-MM-dd}-%i.log.gz
+logging.file.delete.glob=application-*.log*
+logging.file.max.size=50 MB
+logging.file.max.count=14
+logging.file.max.age=P14D
+
+# --- Concurrency / backpressure ---
+executor.threads=8
+executor.queue.capacity=256
+
+# --- Kafka ---
+#kafka v7.9.0 @ un.colo.seagate.com
+#kafka.bootstrap.servers=lcopikafl01a.seagate.com:29092,lcopikafl02a.seagate.com:29092,lcopikafl03a.seagate.com:29092,lcopikafl04a.seagate.com:29092,lcopikafl05a.seagate.com:29092,lcopikafl06a.seagate.com:29092
+# un820c43
+kafka.bootstrap.servers=un.colo.seagate.com:43192,un.colo.seagate.com:43292,un.colo.seagate.com:43392,un.colo.seagate.com:43492,un.colo.seagate.com:43592,un.colo.seagate.com:43692
+
+kafka.topic=STX_GFIT_SEATRACK_COMPOSITE_HEADER_TOPIC
+#kafka.topic=STX_GFIT_SEATRACK_STD_HEADER_TOPIC
+#kafka.topic=STX_GFIT_SEATRACK_STD_HEADER_2_TOPIC
+
+kafka.client.id=dfa-extractor-producer
+kafka.acks=all
+kafka.compression.type=snappy
+kafka.linger.ms=20
+kafka.batch.size.bytes=131072
+kafka.max.in.flight=5
+kafka.retries=10
+kafka.delivery.timeout.ms=120000
+
+# Whether task should block on send future in addition to using callback
+kafka.await.send=true
+kafka.await.timeout.millis=30000

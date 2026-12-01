@@ -1,0 +1,3 @@
+2026-07-14 13:02:08 [main] INFO  com.seagate.fis.stdEventPublisher.app.StdHeaderPublisher - Loading configuration from C:\Users\211389\work\myIJProjects\Kafka\StdEventHdrPublisher_new\StdEventHdrPublisher_v12\application.properties
+2026-07-14 13:02:18 [main] INFO  com.seagate.fis.stdEventPublisher.app.StdHeaderPublisher - Starting StdEventHdrPublisher version 1.12.0
+2026-07-14 13:02:19 [main] INFO  com.seagate.fis.stdEventPublisher.app.StdHeaderPublisher - Build Time 2026-07-14 13:02:05

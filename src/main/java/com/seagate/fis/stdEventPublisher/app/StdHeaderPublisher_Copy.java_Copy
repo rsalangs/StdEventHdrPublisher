@@ -1,0 +1,311 @@
+package com.seagate.fis.stdEventPublisher.app;
+
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.sql.SQLException;
+// import java.sql.SQLOutput;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import com.seagate.fis.stdEventPublisher.AppConfig;
+import com.seagate.fis.stdEventPublisher.ExtractTask;
+import com.seagate.fis.stdEventPublisher.ExtractorService;
+import com.seagate.fis.stdEventPublisher.KafkaPublisher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.seagate.fis.ext.*;
+
+/**
+ * The MainApp class serves as the entry point for the application. It is responsible for
+ * initializing the application configuration, setting up the executor service, and managing
+ * the main processing loop. The class handles the extraction of data from a queue, processing
+ * the data, and publishing it to a Kafka topic.
+ *
+ * <p>It also manages application shutdown, ensuring that resources are properly closed and
+ * the executor service is terminated gracefully.</p>
+ */
+public class StdHeaderPublisher {
+    /**
+     * Logger instance for logging MainApp-related information.
+     */
+    private static final Logger log = LoggerFactory.getLogger(StdHeaderPublisher.class);
+
+    /**
+     * The main entry point of the application. It initializes and starts the application.
+     *
+     * @param args Command-line arguments (not used).
+     */
+    public static void main(String[] args) {
+
+/*        String configPath = System.getProperty("user.dir") + System.getProperty("file.separator") + "application.properties";
+        //System.out.println("######################################### Loading configuration from: " + configPath);
+
+        AppConfig config;
+        try (InputStream inputStream = new FileInputStream(configPath)) {
+            config = new AppConfig(inputStream);
+        } catch ( IOException e) {
+            log.error("Failed to load configuration file from root directory: ", e);
+            throw new RuntimeException(e);
+        }*/
+
+        new StdHeaderPublisher().run();
+    }
+
+    /**
+     * Runs the main application logic, including initializing configuration, setting up
+     * the executor service, and managing the main processing loop for extracting and
+     * publishing data.
+     */
+    private void run() {
+
+        String configPath = System.getProperty("user.dir") + System.getProperty("file.separator") + "application.properties";
+        //System.out.println("######################################### Loading configuration from: " + configPath);
+
+        AppConfig config;
+        try (InputStream inputStream = new FileInputStream(configPath)) {
+            config = new AppConfig(inputStream);
+        } catch ( IOException e) {
+            log.error("Failed to load configuration file from root directory: ", e);
+            throw new RuntimeException(e);
+        }
+        //AppConfig config = new AppConfig();
+
+
+        int threads = config.getIntOrDefault("executor.threads", 8);
+        int queueCap = config.getIntOrDefault("executor.queue.capacity", 256);
+        int batchSize = config.getIntOrDefault("queue.batch.size", 100);
+        long initialDelay = config.getLongOrDefault("poll.initialDelay.millis", 250);
+        long maxDelay = config.getLongOrDefault("poll.maxDelay.millis", 15_000);
+        double jitterRatio = Double.parseDouble(config.getOrDefault("poll.jitter.ratio", "0.2"));
+        boolean resetAfterSuccess = config.getBoolOrDefault("poll.idle.resetAfterSuccess", true);
+
+        String topic = config.get("kafka.topic");
+        boolean awaitSend = config.getBoolOrDefault("kafka.await.send", true);
+        long awaitTimeout = config.getLongOrDefault("kafka.await.timeout.millis", 30000);
+
+        ExecutorService executorService = buildExecutor(threads, queueCap);
+
+        AtomicBoolean running = new AtomicBoolean(true);
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            log.info("Shutdown signal received. Closing resources...");
+            running.set(false);
+            shutdownExecutor(executorService);
+        }, "shutdown-hook"));
+
+        try (ExtractorService extractor = new ExtractorService(config);
+             KafkaPublisher publisher = new KafkaPublisher(config.asKafkaProps(), awaitSend, awaitTimeout)) {
+
+            long delay = initialDelay;
+            Random rnd = new Random();
+
+            while (running.get()) {
+
+                List<QueueRecord> batch;
+
+                try {
+                    batch = extractor.getBatch(batchSize);
+                } catch (SQLException e) {
+                    log.error("getQueueRecords failed: {}", e.toString(), e);
+                    delay = Math.min(maxDelay, delay * 2);
+                    sleepWithJitter(delay, jitterRatio, rnd);
+                    continue;
+                }
+
+                if (batch.isEmpty()) {
+                    delay = Math.min(maxDelay, delay * 2);
+                    log.debug("No records available. Backing off for ~{} ms", delay);
+                    sleepWithJitter(delay, jitterRatio, rnd);
+                    continue;
+                }
+
+                /**
+                 * The resetAfterSuccess variable in the MainApp class determines whether the delay between
+                 * polling attempts should be reset to the initial delay after a successful batch processing.
+                 * If resetAfterSuccess is true, the delay is reset to the initialDelay after successfully
+                 * processing a batch of records. This ensures that the application resumes polling at the
+                 * fastest rate after a success. If it is false, the delay continues to increase
+                 * (up to maxDelay) even after successful processing, which can be useful in scenarios where
+                 * you want to maintain a slower polling rate regardless of success.
+                 */
+                if (resetAfterSuccess) delay = initialDelay;
+
+                log.info("Fetched {} records", batch.size());
+
+                List<Future<Boolean>> futures = new ArrayList<>(batch.size());
+                for (QueueRecord record : batch) {
+
+                    //## This next line is temporary for until Phil's new bup that only grabs NTR's.
+                    if (record.getStatus() == -1) {
+                        log.info("Non NTR record found, ignoring record status = -1");
+                        continue; // Skip status=-1 records
+                    }
+
+                    Callable<Boolean> task = new ExtractTask(extractor, publisher, topic, record);
+
+                    try {
+                        futures.add(executorService.submit(task));
+
+                    } catch (Exception e) {
+                        log.warn("Task submission rejected. Running in caller thread. err={}", e.toString());
+                        // Backpressure via CallerRunsPolicy equivalent
+                        try {
+                            boolean ok = task.call();
+                            futures.add(new CompletedFuture(ok));
+                        } catch (Exception ex) {
+                            log.error("Synchronous task execution failed: {}", ex.toString(), ex);
+                        }
+                    }
+                    //## For Testing just set the status of the record to 1 so it doesn't come back during testing.
+                    //rec.setStatus(1);
+                }
+
+                // Gather results
+                List<QueueRecord> successes = new ArrayList<>(batch.size());
+                int okCount = 0;
+                for (int i = 0; i < futures.size(); i++) {
+                    Future<Boolean> f = futures.get(i);
+                    try {
+                        Boolean ok = f.get();
+                        if (Boolean.TRUE.equals(ok)) {
+                            successes.add(batch.get(i));
+                            okCount++;
+                        }
+                    } catch (Exception e) {
+                        log.error("Task future failed: {}", e.toString(), e);
+                    }
+                }
+
+                // Update only successfully published records
+                //#ORG extractor.updateProcessed(successes);
+                //## This next line is temporary for until Phil's new bup is installed, that only grabs NTR's.
+                //## We need to pass all records () to updateProcessed
+                extractor.updateProcessed(successes);
+
+                log.info("Batch done: fetched={}, published_ok={}, published_err={}, kafka_ok_total={}, kafka_err_total={}",
+                        batch.size(), okCount, (batch.size() - okCount),
+                        publisher.getSuccessCount(), publisher.getErrorCount());
+            }
+
+            log.info("Main loop exiting.");
+
+        } catch (Exception e) {
+            log.error("Fatal error: {}", e.toString(), e);
+        } finally {
+            shutdownExecutor(executorService);
+        }
+    }
+
+    /**
+     * Builds and configures an `ExecutorService` with a fixed thread pool and a bounded queue.
+     *
+     * @param threads  The number of threads in the thread pool.
+     * @param queueCap The capacity of the task queue.
+     * @return A configured `ExecutorService` instance.
+     */
+    private ExecutorService buildExecutor(int threads, int queueCap) {
+
+        ArrayBlockingQueue<Runnable> queue = new ArrayBlockingQueue<>(queueCap);
+
+        ThreadFactory tf = r -> {
+            Thread t = new Thread(r, "extract-worker-" + THREAD_ID.nextId());
+            t.setDaemon(false);
+            t.setUncaughtExceptionHandler((thr, ex) ->
+                    log.error("Uncaught exception in {}: {}", thr.getName(), ex.toString(), ex));
+            return t;
+        };
+
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                threads, threads,
+                30, TimeUnit.SECONDS,
+                queue,
+                tf,
+                new ThreadPoolExecutor.CallerRunsPolicy() // backpressure
+        );
+        exec.prestartAllCoreThreads();
+        return exec;
+    }
+
+    /**
+     * Shuts down the provided `ExecutorService` gracefully, waiting for tasks to complete.
+     * If the shutdown times out, it forces termination.
+     *
+     * @param exec The `ExecutorService` to shut down.
+     */
+    private void shutdownExecutor(ExecutorService exec) {
+        if (exec == null) return;
+        exec.shutdown();
+        try {
+            if (!exec.awaitTermination(30, TimeUnit.SECONDS)) {
+                exec.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            exec.shutdownNow();
+        }
+    }
+
+    /**
+     * Sleeps for a specified base delay with added jitter to introduce randomness.
+     *
+     * @param baseDelayMs The base delay in milliseconds.
+     * @param jitterRatio The ratio of jitter to apply to the base delay.
+     * @param rnd         A `Random` instance for generating jitter.
+     */
+    private void sleepWithJitter(long baseDelayMs, double jitterRatio, Random rnd) {
+        long jitter = (long) (baseDelayMs * jitterRatio * (rnd.nextDouble() * 2 - 1)); // [-ratio, +ratio]
+        long sleep = Math.max(0, baseDelayMs + jitter);
+        try {
+            Thread.sleep(sleep);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * A simple implementation of a `Future` that is already completed with a given value.
+     * This is used as a fallback when tasks are executed synchronously in the caller thread.
+     */
+    static class CompletedFuture implements Future<Boolean> {
+        private final Boolean value;
+
+        /**
+         * Constructs a CompletedFuture with the specified value.
+         *
+         * @param v The value to be returned by this future.
+         */
+        CompletedFuture(Boolean v) { this.value = v; }
+
+        public boolean cancel(boolean mayInterruptIfRunning) { return false; }
+        public boolean isCancelled() { return false; }
+        public boolean isDone() { return true; }
+        public Boolean get() { return value; }
+        public Boolean get(long timeout, java.util.concurrent.TimeUnit unit) { return value; }
+    }
+
+    /**
+     * A thread-safe generator for unique thread IDs.
+     */
+    private static final ThreadIdGenerator THREAD_ID = new ThreadIdGenerator();
+
+    /**
+     * A utility class for generating unique thread IDs in a thread-safe manner.
+     */
+    static class ThreadIdGenerator {
+        private int id = 0;
+        synchronized String nextId() { return String.valueOf(++id); }
+    }
+
+}
+

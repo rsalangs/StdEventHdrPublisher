@@ -1,0 +1,22 @@
+{
+  "SERIAL_NUM": "MVV003VS",
+  "TRANS_SEQ": "10",
+  "UNIT_TYPE": "DRV",
+  "PARAM_RETENTION_WEEK": "4",
+  "BIRTH_DATE": "2012-10-15 00:00:00",
+  "EVENT_DATE": "2012-10-16 00:25:41",
+  "EQUIP_ID": "WX503010",
+  "OPERATION": "CRT2",
+  "EVENT_STATUS": "P",
+  "EMP_NUM": "00000",
+  "PART_NUM": "9GW142-160",
+  "BUILD_GROUP": "?",
+  "RUN_TYPE": "NBP",
+  "EFLAGS": "OsPnSiSy",
+  "UFLAGS": "OsPnSiSy",
+  "SUB_BUILD_GROUP": "WUHBXA1TH",
+  "HOST": "\\\\localhost",
+  "FILE_NAME": "MVV003VS.1629172957.ZIP",
+  "FILE_TYPE": "NTR",
+  "PATH": "C:\\ResultsFiles"
+}
